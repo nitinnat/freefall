@@ -134,6 +134,18 @@ struct SettingsView: View {
                     Text("Drive uses your real mouse and keyboard. Press Esc twice to stop.").font(T.callout).foregroundStyle(P.ink2)
                 }
             }
+            Toggle(isOn: $state.allowProtectedApps) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Allow terminals and code editors")
+                    Text("Off: Freefall never opens or types into Terminal, Script Editor, Shortcuts or a code editor, where text on screen could make it run commands.").font(T.callout).foregroundStyle(P.ink2)
+                }
+            }
+            Toggle(isOn: $state.mcpControl) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Let other agents control Freefall (MCP)")
+                    Text("Off: only this app talks to its brain. On: any program running as you can see the screen and act through Freefall.").font(T.callout).foregroundStyle(P.ink2)
+                }
+            }
             LabeledContent("Stop") { Text("Esc twice, always on").foregroundStyle(P.ink2) }
             VStack(alignment: .leading, spacing: 4) {
                 Picker("Pointer tolerance", selection: $state.pointerTolerance) {

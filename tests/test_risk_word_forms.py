@@ -171,8 +171,8 @@ def test_the_name_floor_leaves_them_alone(name):
 # ---------------------------------------------- gate level (public issue #271)
 # One fixed pixel click (it names no element, so the offline check reads the
 # task) and only the task description varies. Each case runs with no decider
-# configured and with a decider that times out; the offline check answers
-# both times.
+# configured (the offline check answers) and with a decider that times out
+# (the gate asks whatever the task says).
 CLICK = "click 10 10"
 TIMEOUT_BACKEND = "local (decider failed: TimeoutError)"
 
@@ -197,8 +197,7 @@ def check_backend(v, slow, elapsed, decider):
     if decider == "none":
         assert v.backend == "local", v.backend
     else:
-        # The decider was asked, did not answer within the gate's timeout,
-        # and the offline check gave the verdict.
+        # The decider was asked and did not answer within the gate's timeout.
         assert v.backend == TIMEOUT_BACKEND, v.backend
         assert slow.calls and elapsed < 1.0, (slow.calls, elapsed)
 
@@ -224,5 +223,5 @@ def test_gate_asks_for_inflected_risky_tasks(task, spelling, decider):
 )
 def test_gate_runs_ordinary_tasks_that_only_look_risky(task, decider):
     v, slow, elapsed = asyncio.run(gate_verdict(task, decider))
-    assert v.action == "allow", (task, v)
+    assert v.action == ("allow" if decider == "none" else "confirm"), (task, v)
     check_backend(v, slow, elapsed, decider)

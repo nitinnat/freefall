@@ -25,11 +25,16 @@ import Testing
         #expect(!BrainLaunch.brainKeyAccounts(provider: "OpenAI", liveProvider: "openai:x").contains("OPENROUTER_API_KEY"))
     }
 
-    @Test func childEnvironmentCarriesKeysAndOnlyTheirNames() {
-        let env = BrainLaunch.childEnvironment(base: ["PATH": "/usr/bin", "OPENAI_API_KEY": "inherited"],
-                                               keys: ["OPENROUTER_API_KEY": Self.fake, "OPENAI_API_KEY": ""])
-        #expect(env["OPENROUTER_API_KEY"] == Self.fake)
-        #expect(env["OPENAI_API_KEY"] == "inherited")  // an empty Keychain value never blanks the environment
+    @Test func childEnvironmentCarriesKeyNamesAndSecretsCarryTheValues() {
+        let keys = ["OPENROUTER_API_KEY": Self.fake, "OPENAI_API_KEY": ""]
+        let env = BrainLaunch.childEnvironment(base: ["PATH": "/usr/bin", "OPENAI_API_KEY": "inherited"], keys: keys)
+        #expect(!env.values.contains(Self.fake))  // another program can read a process's environment
+        #expect(env["OPENAI_API_KEY"] == "inherited")
+        let line = BrainLaunch.secrets(token: "t0", keys: keys)
+        #expect(line.last == 0x0A && line.dropLast().allSatisfy { $0 != 0x0A })
+        let sent = try? JSONSerialization.jsonObject(with: line) as? [String: Any]
+        #expect(sent?["token"] as? String == "t0")
+        #expect(sent?["env"] as? [String: String] == ["OPENROUTER_API_KEY": Self.fake])  // an empty value is left out
         #expect(env["FREEFALL_APP_KEYS"] == "OPENROUTER_API_KEY")
         #expect(env["FREEFALL_EXIT_WITH_APP"] == "1" && env["PYTHONUNBUFFERED"] == "1" && env["PATH"] == "/usr/bin")
         #expect(BrainLaunch.childEnvironment(base: [:], keys: [:])["FREEFALL_APP_KEYS"] == "")
@@ -95,7 +100,7 @@ import Testing
         #expect(BrainLaunch.rootNextTo(bundlePath: app) == "/src/freefall")
         let recorded = try command(.init(python: "/x/.venv/bin/python", root: "/x"), files: ["/x/.venv/bin/python", "/x/pyproject.toml"])
         #expect(recorded.executable == "/x/.venv/bin/python")
-        #expect(recorded.arguments == ["-m", "freefall.cli", "serve", "--host", "127.0.0.1", "--port", "8765", "--provider", "fake:demo"])
+        #expect(recorded.arguments == ["-m", "freefall.cli", "serve", "--host", "127.0.0.1", "--port", "8765", "--provider", "fake:demo", "--secrets-stdin"])
         let near = try command(nil, files: ["/src/freefall/pyproject.toml", "/src/freefall/.venv/bin/python"])
         #expect(near.executable == "/src/freefall/.venv/bin/python")
     }
@@ -108,7 +113,7 @@ import Testing
                               files: [bundled, "/x/.venv/bin/python", "/x/pyproject.toml", "/src/freefall/pyproject.toml"])
         #expect(cmd.executable == bundled && cmd.bundled)
         #expect(cmd.arguments == ["-I", "-B", "-u", "-m", "freefall.cli", "serve", "--host", "127.0.0.1",
-                                  "--port", "8765", "--provider", "fake:demo"])
+                                  "--port", "8765", "--provider", "fake:demo", "--secrets-stdin"])
         // Without it, the source-build order is unchanged and not marked bundled.
         let venv = try command(.init(python: "/x/.venv/bin/python", root: "/x"), files: ["/x/.venv/bin/python", "/x/pyproject.toml"])
         #expect(venv.executable == "/x/.venv/bin/python" && !venv.bundled && venv.arguments.first == "-m")
@@ -170,7 +175,7 @@ import Testing
                                         host: "127.0.0.1", port: 1, providerSpec: "fake:demo",
                                         extraArguments: BrainLaunch.Voice(local: true, model: LocalSpeechModel.all[0].id).serveArguments,
                                         exists: { $0 == "/x/py" })
-        #expect(Array(c.arguments.suffix(4)) == ["--provider", "fake:demo", "--stt", "parakeet:v3"])
+        #expect(Array(c.arguments.suffix(4)) == ["fake:demo", "--secrets-stdin", "--stt", "parakeet:v3"])
     }
 
     @Test func fallsBackToUvThenExplains() throws {

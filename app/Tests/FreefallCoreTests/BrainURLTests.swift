@@ -2,7 +2,8 @@ import Foundation
 import Testing
 import FreefallCore
 
-@Test(arguments: ["", "local-brain", "http://localhost:8765/v1/session", "ws:/v1/session", "ws://localhost:99999"])
+@Test(arguments: ["", "local-brain", "http://localhost:8765/v1/session", "ws:/v1/session", "ws://localhost:99999",
+                 "ws://brain.example/v1/session", "ws://192.168.1.20:8765/v1/session"])
 func brainURLRejectsInvalidWebSockets(_ value: String) {
     #expect(BrainLaunch.sessionURL(value) == nil)
 }

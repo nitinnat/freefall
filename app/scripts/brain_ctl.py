@@ -5,6 +5,7 @@
     python3 app/scripts/brain_ctl.py run_task "type Jev in the search field and press Search"
 
 This is the same channel the MCP server uses (~/.freefall/control-<port>.sock).
+It exists only for a brain started with `freefall serve --mcp-control`.
 """
 
 import json

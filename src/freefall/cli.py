@@ -1184,6 +1184,16 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     serve.add_argument("--runs-dir", help="write a JSONL timing log per app session here (local only)")
     serve.add_argument("--pointer", help="pointer lane for `point` lines: dexter or dexter:ws://host:port/ws")
+    serve.add_argument(
+        "--mcp-control",
+        action="store_true",
+        help="let `freefall mcp` drive the connected app (any program running as you can then do the same)",
+    )
+    serve.add_argument(
+        "--secrets-stdin",
+        action="store_true",
+        help='read one JSON line from stdin first: {"token": "...", "env": {"NAME": "key"}} (Freefall.app)',
+    )
     serve.set_defaults(func=cmd_serve)
     speech = sub.add_parser("speech-model", help="on-device speech-to-text: download, check or remove the model")
     speech.add_argument("action", choices=["install", "status", "remove"])
@@ -1207,8 +1217,17 @@ def serve_notes(cfg: Config) -> list[str]:
     """Adjust cfg for an unattended brain and say what changed, in plain words."""
     notes = []
     if not _vendor_has_key(cfg, cfg.decider):
-        notes.append(f"safety checker {cfg.decider} has no key, using the offline 'local' checker")
-        cfg.decider = "local"
+        # The planner's own model already sees the screen and can judge it;
+        # keywords cannot. Only a hosted model with a key: a scripted one sees
+        # nothing, and one running on this computer rarely answers inside the
+        # gate's timeout, which would make every action ask.
+        vendor = _key_vendor(cfg.provider)
+        if vendor not in (None, "fake", "chatgpt") and _vendor_has_key(cfg, cfg.provider):
+            notes.append(f"safety checker {cfg.decider} has no key, using your model ({cfg.provider}) instead")
+            cfg.decider = f"structured:{cfg.provider}"
+        else:
+            notes.append(f"safety checker {cfg.decider} has no key, using the offline 'local' checker")
+            cfg.decider = "local"
     if (
         not _vendor_has_key(cfg, cfg.stt)
         and _key_vendor(cfg.provider) == "deepseek"
@@ -1291,9 +1310,29 @@ def exit_with_app(stdin=None) -> None:
     threading.Thread(target=watch, name="exit-with-app", daemon=True).start()
 
 
+def read_secrets(stdin=None) -> str | None:
+    """`serve --secrets-stdin`: the session token and the API keys from
+    Freefall.app, as one JSON line. The keys go into this process's
+    environment only, where the providers read them; they were never in the
+    environment the process started with, which other programs can read."""
+    line = (stdin or sys.stdin.buffer).readline(1 << 20)
+    secrets = json.loads(line)
+    env = secrets.get("env", {})
+    if not isinstance(env, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items()):
+        raise ValueError("invalid secrets")
+    os.environ.update(env)
+    return secrets.get("token")
+
+
 def cmd_serve(args):
     from .server import serve
+    from .server.auth import check_token, load_token
 
+    try:
+        token = check_token(read_secrets()) if getattr(args, "secrets_stdin", False) else load_token()
+    except (ValueError, OSError) as exc:
+        print(f"error: no usable session token: {exc}", file=sys.stderr)
+        return 2
     cfg = _config_from_args(args)
     if getattr(args, "runs_dir", None):
         cfg.log_sessions = True
@@ -1325,7 +1364,7 @@ def cmd_serve(args):
         flush=True,
     )
     try:
-        asyncio.run(serve(args.host, args.port, cfg))
+        asyncio.run(serve(args.host, args.port, cfg, token=token, control=getattr(args, "mcp_control", False)))
     except OSError as exc:
         # 48 on macOS, 98 on Linux; Windows sockets report WSAEADDRINUSE (10048).
         if exc.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None)):

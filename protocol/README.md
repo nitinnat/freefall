@@ -50,7 +50,9 @@ on one side and not here fails the tests.
 - Full-screen capture is the default; Private mode binds to one app instance
   (pid plus start time) and fails closed (no window, no frame; a foreign frame
   or a reused pid stops capture for good).
-- Accessibility reads only the bound target. Secure text fields and everything
+- Accessibility reads only the bound target. Without one, an `ax.query` is
+  answered for the frontmost app or the app last acted on; any other app the
+  brain names is ignored. Secure text fields and everything
   under them are never read or listed. Another app's name never goes to the
   brain (`client.state.frontmost_app` is the target's name or null).
 - Esc twice stops everything (`computer.input.nack` with scope `escape`). A client
@@ -58,3 +60,15 @@ on one side and not here fails the tests.
 - Drawings never post input and are never drawn over a password field.
 - A client without UI denies every `confirm.request`.
 - The brain listens on loopback only unless the user opts into a remote brain.
+- Handshake: loopback is not a trust boundary, so both ends prove a shared
+  session token without sending it. `session.create.auth` is `{nonce, proof}`
+  with `proof = hex HMAC-SHA256(token, "freefall-client-v1:<port>:<nonce>")`;
+  `session.created.auth` is `hex HMAC-SHA256(token, "freefall-brain-v1:<port>:<nonce>")`.
+  `<port>` is the port the brain listens on, `<nonce>` 32 to 128 lowercase hex
+  characters, used once. A client sends no frame, and acts on nothing, until
+  the brain's proof matches. The token is `FREEFALL_SESSION_TOKEN`, else
+  `~/.freefall/session-token` (0600); Freefall.app gives the brain it starts
+  a fresh one on stdin. The macOS client implements this; the Windows and
+  Linux clients do not yet and cannot connect to `freefall serve`.
+- The client refuses to open or send input to terminals, script editors and
+  code editors (`protected_app`) unless the user allows it.

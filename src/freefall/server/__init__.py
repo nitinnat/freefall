@@ -1,5 +1,9 @@
 """WebSocket sessions and an owner-only local control channel.
 
+Sessions prove a shared token first (auth.py). The control channel lets
+`freefall mcp` drive the connected app's session, so it exists only when asked
+for (`serve --mcp-control`): any program running as you can reach it.
+
 POSIX uses a unix socket in ~/.freefall (0700). Windows has no asyncio unix
 server, so there the control channel is a loopback TCP port; its port and a
 random per-run token go to ~/.freefall/control-<port>.json, protected by the
@@ -20,30 +24,19 @@ from pathlib import Path
 from websockets.asyncio.server import serve as listen
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidUpgrade
 
+from .auth import Handshake, Unauthorized, private_dir
 from .dispatch import DryRunOnly
 from .session import Session
 
 
 def socket_path(port):
-    directory = Path.home() / ".freefall"
-    if sys.platform == "win32":
-        directory.mkdir(parents=True, exist_ok=True)
-        return directory / f"control-{port}.json"
-    directory.mkdir(mode=0o700, exist_ok=True)
-    info = directory.stat()
-    if info.st_uid == os.getuid() and info.st_mode & 0o077 and not info.st_mode & 0o022:
-        # Made earlier under the default umask: others could read it but never
-        # write to it, so nothing can have been planted and tightening is safe.
-        directory.chmod(0o700)
-        info = directory.stat()
-    if info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise PermissionError("~/.freefall must be private (0700)")
-    return directory / f"control-{port}.sock"
+    return private_dir() / (f"control-{port}.json" if sys.platform == "win32" else f"control-{port}.sock")
 
 
 class Hub:
-    def __init__(self, cfg):
+    def __init__(self, cfg, handshake=None):
         self.cfg = cfg
+        self.handshake = handshake
         self.sessions = set()
 
     async def websocket(self, ws):
@@ -60,6 +53,8 @@ class Hub:
                 raise ValueError
             if first["type"] != "session.create":
                 raise ValueError
+            if self.handshake is not None:
+                s.auth = self.handshake.answer(first["data"])
             await s.create(first["data"])
             self.sessions.add(s)
             async for msg in ws:
@@ -83,6 +78,8 @@ class Hub:
                         code="bad_event",
                         message="Invalid event or busy session",
                     )
+        except Unauthorized as exc:
+            await ws.close(1008, f"unauthorized: {exc}")
         except (ValueError, TypeError, KeyError, IndexError, RecursionError, TimeoutError):
             await ws.close(1008, "invalid session.create or missing consent")
         except ConnectionClosed:
@@ -175,10 +172,15 @@ def ws_logger() -> logging.Logger:
     return log
 
 
-async def serve(host, port, cfg):
-    hub = Hub(cfg)
-    path = socket_path(port)
+async def serve(host, port, cfg, *, token=None, control=True):
+    """token: clients must prove it (None: no handshake, for tests that drive
+    a Hub directly; `freefall serve` always passes one). control=False: no
+    control channel, so nothing but the connected app reaches its session."""
+    hub = Hub(cfg, Handshake(token, port) if token is not None else None)
     async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):
+        if not control:
+            return await asyncio.Future()
+        path = socket_path(port)
         if sys.platform == "win32":
             control = await _start_windows_control(hub, path)
         else:

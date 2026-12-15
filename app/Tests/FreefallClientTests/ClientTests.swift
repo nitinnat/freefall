@@ -76,6 +76,7 @@ import Testing
         #expect(blocked.error == "off_target_window: blocked" && poster.log.isEmpty)
         // Once the target is frontmost the key fallback runs (recorded here, not posted).
         e.frontmostPID = { 42 }
+        e.targetAppPID = { _ in 42 }
         let typed = e.typeIntoElement("Jev", pid: 42, mapping: nil, focus: { true }, axInsert: { nil },
                                       clickCenter: { Issue.record("no click needed"); return ExecOutcome(ok: true, via: "x") })
         #expect(typed.ok && poster.log.contains { $0.0.kind == .unicode && $0.0.text == "Jev" })
@@ -173,8 +174,15 @@ import Testing
         let hit = ex.execute(.click(x: 150, y: 150, button: .left, count: 1), mapping: m)
         #expect(hit.ok && hit.via == "hid-events")
         #expect(poster.log.map(\.0.kind) == [.mouseMove, .mouseDown, .mouseUp])
-        // Typing has no point and is not affected.
+        // Keys go to the frontmost app: only while that is the target.
+        ex.targetAppPID = { _ in 42 }
+        ex.frontmostPID = { 42 }
         #expect(ex.execute(.press(keys: ["a"]), mapping: m).ok)
+        ex.frontmostPID = { 999 }
+        let before = poster.log.count
+        #expect(ex.execute(.press(keys: ["a"]), mapping: m).error == "off_target_app")
+        #expect(ex.execute(.type(text: "x"), mapping: m).error == "off_target_app" && poster.log.count == before)
+        ex.frontmostPID = { 42 }
 
         // Another app's window on top of the target's: the visible part
         // posts, the covered part posts nothing.

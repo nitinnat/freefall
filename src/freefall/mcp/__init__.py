@@ -142,15 +142,11 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
         ]
 
     @m.tool()
-    async def freefall_run_task(
-        text: str,
-        mode: Mode | None = None,
-        provider: str | None = None,
-        decider: str | None = None,
-    ) -> dict:
-        """Start a task in `mode`, or in the app's current mode (Background by default; dry-run
-        without the app). Poll freefall_task_status with task_id. Drive needs explicit app consent."""
-        return await bridge.call("run_task", text=text, mode=mode, provider=provider, decider=decider)
+    async def freefall_run_task(text: str, mode: Mode | None = None) -> dict:
+        """Start a task in `mode`, or in the app's current mode (dry-run without the app). `mode` can
+        only step down from the mode the user picked in the app. The model and the safety checker
+        are the user's. Poll freefall_task_status with task_id."""
+        return await bridge.call("run_task", text=text, mode=mode)
 
     @m.tool()
     async def freefall_task_status(id: int) -> dict:
@@ -187,7 +183,7 @@ def build(bridge=None, host="127.0.0.1", port=8766, *, http=False):
 
     @m.tool()
     async def freefall_set_mode(mode: Mode) -> dict:
-        """Select a supported input mode while idle. Only the app can grant drive consent."""
+        """Select an input mode while idle, up to the mode the user picked in the app."""
         return await bridge.call("set_mode", mode=mode)
 
     return m

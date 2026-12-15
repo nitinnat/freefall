@@ -117,10 +117,13 @@ public struct SessionCreate: Codable, Equatable, Sendable {
     /// Optional features this client implements: "ax.query", "live", "voice.out",
     /// "draw" (shapes, ink and the answer card), "draw.visible" (drawings are in the frames).
     public var capabilities: [String]?
+    /// Proof of the session token (BrainAuth); a brain started by `freefall serve` requires it.
+    public var auth: SessionAuth?
 
     public init(client: String = Freefall.clientName, displays: [DisplayInfo], mode: InputMode, inputBackend: String, targetApp: String? = nil,
                 capture: CaptureMode = .defaultMode, confirmations: Bool = true,
-                capabilities: [String]? = Freefall.capabilities) {
+                capabilities: [String]? = Freefall.capabilities, auth: SessionAuth? = nil) {
+        self.auth = auth
         self.client = client
         self.displays = displays
         self.modes = mode == .dryRun ? ["dry-run"] : ["dry-run", mode.rawValue]
@@ -452,6 +455,8 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var decider: String?
     /// The brain's speech-to-text runs on this Mac (whisper-local). Absent from older brains.
     public var voice_local: Bool?
+    /// The brain's proof of the session token for this client's nonce (BrainAuth).
+    public var auth: String?
 }
 
 public enum AgentLabel: String, Codable, CaseIterable, Sendable {

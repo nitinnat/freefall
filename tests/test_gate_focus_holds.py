@@ -111,27 +111,18 @@ def run(monkeypatch, *args, **kw):
 
 
 # ----------------------------------------------- N1: the task text stays for Return
-def test_return_in_a_compose_box_asks_in_a_send_task_when_the_decider_fails(monkeypatch):
-    ran, asked, _ = run(
-        monkeypatch,
-        [COMPOSE, SEND],
-        'type #1 "Here is the report"\npress return\ndone "sent"\n',
-        task="send Bob the report in Slack",
-        decider_fails=True,
-    )
-    assert asked == ["press return"] and "press return" not in ran
-    assert 'type #1 "Here is the report"' in ran
-
-
-def test_return_in_a_search_field_runs_in_a_neutral_task_when_the_decider_fails(monkeypatch):
-    ran, asked, _ = run(
-        monkeypatch,
-        [SEARCH],
-        'type #3 "Jev"\npress return\ndone "searched"\n',
-        task="search for Jev",
-        decider_fails=True,
-    )
-    assert asked == [] and "press return" in ran
+@pytest.mark.parametrize(
+    "elements, script, task",
+    [
+        ([COMPOSE, SEND], 'type #1 "Here is the report"\npress return\ndone "sent"\n', "send Bob the report in Slack"),
+        ([SEARCH], 'type #3 "Jev"\npress return\ndone "searched"\n', "search for Jev"),
+    ],
+)
+def test_nothing_checked_runs_unasked_when_the_decider_fails(monkeypatch, elements, script, task):
+    # Whatever the task says: with no risk answer the gate asks, it does not
+    # fall back to reading keywords.
+    ran, asked, _ = run(monkeypatch, elements, script, task=task, decider_fails=True)
+    assert len(asked) == 1 and asked[0].startswith("type #") and ran == []
 
 
 # ----------------------------------------------- N2: holding keys

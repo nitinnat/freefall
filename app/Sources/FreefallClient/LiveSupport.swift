@@ -29,6 +29,16 @@ public enum AXSearch {
         return nil
     }
 
+    /// Without a target app, a query may name only an app Freefall is visibly
+    /// working in: the frontmost one or the one it last acted on. Any other
+    /// name is dropped (the frontmost app answers), so the brain cannot read
+    /// the text of windows the user is not showing it.
+    static func visibleApp(_ name: String?, lastPID: pid_t?, frontPID: pid_t? = Apps.frontmost?.processIdentifier,
+                           find: (String) -> pid_t? = { ScreenCapturer.targetProcess($0)?.processIdentifier }) -> String? {
+        guard let name, let pid = find(name), pid == frontPID || pid == lastPID else { return nil }
+        return name
+    }
+
     /// Password fields (NSSecureTextField reports role AXTextField with
     /// subrole AXSecureTextField) are never listed, so their values never leave.
     public static func isSecure(role: String, subrole: String) -> Bool {
