@@ -3,10 +3,10 @@ import Foundation
 import FreefallCore
 
 /// Starts the local brain when nothing listens on the brain port, and stops it
-/// when the app quits. Keys come in as environment variables for the child
-/// only (never arguments, files, logs or the WebSocket), and are read from the
-/// Keychain only when this class starts or checks its own brain: a brain
-/// someone else runs never gets them. Output goes to
+/// when the app quits. Keys and a fresh session token go to the child on its
+/// stdin (never arguments, the environment, files, logs or the WebSocket), and
+/// keys are read from the Keychain only when this class starts or checks its
+/// own brain: a brain someone else runs never gets them. Output goes to
 /// ~/Library/Logs/Freefall/brain.log. The child exits when the app goes away
 /// (its stdin closes), so a crash never leaves a brain with stale keys behind.
 public final class BrainProcess {
@@ -22,6 +22,8 @@ public final class BrainProcess {
     /// The command of the brain this object started last (nil before the first start).
     public private(set) var lastCommand: BrainLaunch.Command?
     private(set) var keysPrint: Int?
+    /// The session token of the brain this object started; nil when it runs none.
+    public private(set) var token: String?
     private var stdinPipe: Pipe?
     public var startTimeout: TimeInterval = 25
     /// Overrides for tests; the app uses the defaults.
@@ -29,6 +31,7 @@ public final class BrainProcess {
     public var bundlePath = Bundle.main.bundlePath
     public var logURL = BrainProcess.defaultLogURL
     public var baseEnvironment = ProcessInfo.processInfo.environment
+    public var trustedExecutable: (String) -> Bool = { ChatGPTPlan.trustedExecutable($0) }
     let queue = DispatchQueue(label: "ai.freefall.brain")
 
     public static var defaultLogURL: URL {
@@ -44,8 +47,11 @@ public final class BrainProcess {
             .appendingPathComponent("Freefall/brain.json")
     }
 
+    /// Ignored unless only this user (or root) can write the record and its folder.
     public static func readInstall() -> BrainLaunch.Install? {
-        guard let d = try? Data(contentsOf: installURL) else { return nil }
+        let path = installURL.path
+        guard ChatGPTPlan.safeItem(path), ChatGPTPlan.safeItem((path as NSString).deletingLastPathComponent),
+              let d = try? Data(contentsOf: installURL) else { return nil }
         return try? JSONDecoder().decode(BrainLaunch.Install.self, from: d)
     }
 
@@ -57,7 +63,8 @@ public final class BrainProcess {
     /// A `freefall` subcommand run with the installed brain's Python.
     public static func tool(_ arguments: [String]) throws -> BrainLaunch.Command {
         try BrainLaunch.tool(install: readInstall(), bundlePath: Bundle.main.bundlePath, uvCandidates: uvCandidates,
-                             arguments: arguments, exists: { FileManager.default.fileExists(atPath: $0) })
+                             arguments: arguments, exists: { FileManager.default.fileExists(atPath: $0) },
+                             trusted: { ChatGPTPlan.trustedExecutable($0) })
     }
 
     public init() {}
@@ -115,7 +122,7 @@ public final class BrainProcess {
             cmd = try BrainLaunch.command(
                 install: install ?? Self.readInstall(), bundlePath: bundlePath, uvCandidates: Self.uvCandidates,
                 host: host, port: port, providerSpec: providerSpec, extraArguments: arguments,
-                exists: { FileManager.default.fileExists(atPath: $0) })
+                exists: { FileManager.default.fileExists(atPath: $0) }, trusted: trustedExecutable)
         } catch {
             return .failed(BrainLaunch.notInstalledMessage)
         }
@@ -138,6 +145,9 @@ public final class BrainProcess {
         } catch {
             return .failed("Could not start the brain (\(cmd.executable)): \(error.localizedDescription)")
         }
+        let fresh = BrainAuth.randomHex()
+        pipe.fileHandleForWriting.write(BrainLaunch.secrets(token: fresh, keys: keys))
+        token = fresh
         process = p
         spec = providerSpec
         args = arguments
@@ -177,6 +187,7 @@ public final class BrainProcess {
         try? stdinPipe?.fileHandleForWriting.close()
         stdinPipe = nil
         process = nil
+        token = nil
         spec = nil
         args = []
         keysPrint = nil

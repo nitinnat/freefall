@@ -112,15 +112,22 @@ def test_slow_decider_falls_back_to_local_heuristic():
     assert v.backend.startswith("local") and v.action == "confirm"
 
 
-def test_timed_out_decider_still_asks_for_a_pixel_click_in_a_send_task():
-    # The decider never answers in time; a pixel click could be the Send
-    # button, so the offline check reads the task and asks.
+def test_timed_out_decider_asks_whatever_the_task_says():
+    for task in ("send the email to Bob", "open the weather app"):
+        gate = SafetyGate(FakeDecider({"risk": 0}, delay_s=0.5), timeout_s=0.05)
+        v = run(gate.check(parse_line("click 500 300"), None, f"Task: {task}"))
+        assert v.backend.startswith("local (decider failed") and v.action == "confirm"
+    # A step the gate never risk-checks still runs.
     gate = SafetyGate(FakeDecider({"risk": 0}, delay_s=0.5), timeout_s=0.05)
-    v = run(gate.check(parse_line("click 500 300"), None, "Task: send the email to Bob"))
-    assert v.backend.startswith("local") and v.action == "confirm"
-    gate = SafetyGate(FakeDecider({"risk": 0}, delay_s=0.5), timeout_s=0.05)
-    v = run(gate.check(parse_line("click 500 300"), None, "Task: open the weather app"))
-    assert v.backend.startswith("local") and v.action == "allow"
+    assert run(gate.check(parse_line("scroll 500 300 0 100"), None, "Task: read on")).action == "allow"
+
+
+def test_opening_an_app_that_runs_typed_text_always_asks():
+    gate = SafetyGate(FakeDecider({"risk": 0}))
+    for name in ("Terminal", "iTerm", "Script Editor", "Visual Studio Code", "terminal.app", "PyCharm CE"):
+        assert run(gate.check(parse_line(f'open "{name}"'))).action == "confirm", name
+    for name in ("Safari", "Notes", "Downloads", "Terminology"):
+        assert run(gate.check(parse_line(f'open "{name}"'))).action == "allow", name
 
 
 def test_live_confirmation_callback():

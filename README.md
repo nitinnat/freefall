@@ -44,7 +44,7 @@ From source (needs the Command Line Tools, `xcode-select --install`, no Xcode, a
 
 ```bash
 git clone https://github.com/walidboulanouar/freefall && cd freefall
-make app                      # Python brain in .venv + Freefall.app, one command
+make app                      # Python brain in .venv (hash-locked wheels) + Freefall.app, one command
 open app/build/Freefall.app
 ```
 
@@ -201,9 +201,9 @@ make app-debug                       # same with a faster debug build
 
 Every ad-hoc build has a new signature, and macOS ties Screen Recording, Accessibility, Input Monitoring and Microphone to it, so after a rebuild those permissions quietly stop working (System Settings still shows them on, for the old build). If you rebuild often, use `make app-stable`: it creates a self-signed signing identity in its own keychain on the first run (`app/scripts/local-identity.sh`) and signs every later build with it, so the permissions you grant once are kept. The identity stays on your Mac and is not a Developer ID. Switching an existing install from ad-hoc to `make app-stable` needs one last round of granting.
 
-When nothing answers at the brain URL (`ws://127.0.0.1:8765/v1/session` by default), the app starts the brain from this folder's `.venv` (or with `uv run`) using the model you picked, and stops it when you quit. The key you paste in onboarding or Settings is stored in your login Keychain and handed only to that brain process, as its environment: never over the network, never to files or logs. Saving a key or picking another model restarts that brain, so a pasted key works right away. If something is missing, the popover says what to run. The brain's log is `~/Library/Logs/Freefall/brain.log`.
+When nothing answers at the brain URL (`ws://127.0.0.1:8765/v1/session` by default), the app starts the brain from this folder's `.venv` (or with `uv run`) using the model you picked, and stops it when you quit. The key you paste in onboarding or Settings is stored in your login Keychain and handed only to that brain process, on its standard input together with a fresh session token: never as an argument or an environment variable (other programs running as you can read those), never over the network, never to files or logs. Saving a key or picking another model restarts that brain, so a pasted key works right away. If something is missing, the popover says what to run. The brain's log is `~/Library/Logs/Freefall/brain.log`.
 
-To run the brain yourself (another port, a remote machine, your own keys from the environment), start it first and the app uses it as is, or turn off "Start the brain automatically" in Settings. Keys saved in the app are not sent to a brain you started; export them before `freefall serve`:
+To run the brain yourself (another port, a remote machine, your own keys from the environment), start it first and the app uses it as is, or turn off "Start the brain automatically" in Settings. Keys saved in the app are not sent to a brain you started; export them before `freefall serve`. A brain you start writes a session token to `~/.freefall/session-token` (0600) the first time, or uses `FREEFALL_SESSION_TOKEN`; the app and `freefall-client` read the same token and send nothing to a program on the brain port that cannot prove it has it. For a brain on another machine use `wss://` (plain `ws://` is accepted for this Mac only) and set the same `FREEFALL_SESSION_TOKEN` on both sides:
 
 ```bash
 freefall serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
@@ -297,15 +297,15 @@ Tools:
 | Tool | What it does |
 |---|---|
 | `freefall_observe` | Latest screen frame plus label, mode and tasks |
-| `freefall_run_task` | Start a task (`text`, `mode`, optional `provider` and `decider`); returns a task id |
+| `freefall_run_task` | Start a task (`text`, optional `mode`); returns a task id. The model and the safety checker are the ones you configured |
 | `freefall_task_status`, `freefall_tasks` | Follow one task or list them |
 | `freefall_act` | Send command lines, validated and passed through the safety gate |
 | `freefall_decide` | Ask the decision model typed questions about the current frame |
 | `freefall_point` | Hand one mouse step (`Click the "Apply" button`) to the optional pointer lane |
 | `freefall_stop` | Stop the planner and cancel pending commands |
-| `freefall_set_mode` | Switch between `dry-run`, `background`, `drive` and `guide` while idle |
+| `freefall_set_mode` | Switch mode while idle, up to the mode you picked in the app: an agent can step down (Background to Dry-run), never up |
 
-Run `freefall serve` with the app connected and the MCP server drives the app through the same brain. With no app connected, it captures the screen itself and runs in dry-run only.
+Driving the app from MCP is off by default. Turn on Settings > Safety > "Let other agents control Freefall (MCP)", or start your own brain with `freefall serve --mcp-control`, and the MCP server drives the connected app through that brain. Any program running as you can then do the same, with Freefall's Screen Recording and Accessibility permissions, so leave it off unless you use it. Without it, or with no app connected, the MCP server captures the screen itself and runs in dry-run only.
 
 ## Use any model
 
@@ -419,6 +419,9 @@ Freefall acts for you and stays out of your way, and you can always stop it:
 - **Asks only before what you cannot undo.** Sending a message or email, deleting, purchases and payments, and entering credentials ask first. Everything else runs without a prompt. Settings > Safety turns confirmations off entirely.
 - **Esc twice stops everything.** Press it twice within one second; held keys are released. `--live` refuses to start if it cannot listen for this.
 - **Your input wins.** In the CLI and in the app's Drive and Dry-run modes, moving the mouse or typing stops the agent. In Background mode you keep working in other apps while it acts, and Esc twice still stops it. With a gamepad, head pointer or other assistive pointer, set Settings > Safety > Pointer tolerance to Assistive: pointer drift no longer counts as taking over, while a deliberate move, a click or a key still does.
+- **Terminals and code editors are off limits.** Text on screen can talk a model into typing a command. The app refuses to open or send input to Terminal, iTerm and other terminals, Script Editor, Automator, Shortcuts and code editors, whatever the brain or the model says. Settings > Safety > "Allow terminals and code editors" lifts it. This narrows what injected text can do; it does not make reading untrusted pages in an acting mode safe.
+- **No answer means ask.** If the safety checker fails or is too slow, the action asks for confirmation; it is not waved through on keywords. With no OpenAI key, the checker is your own hosted model; only a model running on this Mac falls back to the offline keyword check.
+- **The brain has to prove itself.** The app and its brain share a session token and each proves it before any frame or command crosses, so another program on the brain port gets nothing.
 - **Passwords stay out.** Password and secure field values are never read or sent.
 - **No telemetry.** Timing logs stay on your machine under `runs/`. Frames go only to the model providers you choose; use a local model if that is not acceptable.
 - **MCP stays local.** HTTP binds to `127.0.0.1` and requires a bearer token. Anyone with the token can use the same brain and see screen images. Share it only with trusted clients.
@@ -429,7 +432,7 @@ Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 **Do I need an API key?** Not to try it: the Demo model is scripted and runs offline, and a local model through Ollama needs no key. For real work, one OpenRouter key gives you most models; OpenAI, Anthropic and Gemini keys work directly.
 
-**Where do my keys go?** The app keeps them in your login Keychain and passes the ones the brain needs (your model's key, the Live model's key, and OpenAI's for voice) to the brain it starts, as environment variables of that one process. A brain you start yourself, and the command line, read your environment instead. Keys are never written to files or logs, and provider errors that echo a key back are scrubbed before they are shown or logged.
+**Where do my keys go?** The app keeps them in your login Keychain and passes the ones the brain needs (your model's key, the Live model's key, and OpenAI's for voice) to the brain it starts, on that process's standard input. A brain you start yourself, and the command line, read your environment instead. Keys are never written to files or logs, and provider errors that echo a key back are scrubbed before they are shown or logged.
 
 **What leaves my Mac?** Your whole screen while Freefall runs (or one app's windows in Private mode), your voice while you hold the talk shortcut (⌃Space by default) or while Live is on, and the text of the app you are using, sent to the providers you picked. See [What leaves your computer](#what-leaves-your-computer). There is no telemetry. Pick a local model if nothing should leave the machine.
 

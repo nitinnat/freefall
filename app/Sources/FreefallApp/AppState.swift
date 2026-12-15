@@ -139,6 +139,10 @@ final class AppState: ObservableObject {
     /// Ask before sending, deleting, paying or entering credentials (default
     /// on). Off: Freefall never asks. Sent to the brain in session.create.
     @Published var confirmRisky: Bool { didSet { defaults.set(confirmRisky, forKey: "confirmRisky"); captureChanged(oldValue != confirmRisky) } }
+    /// Open and type into terminals, script editors and code editors (ProtectedApps). Default off.
+    @Published var allowProtectedApps: Bool { didSet { defaults.set(allowProtectedApps, forKey: "allowProtectedApps"); captureChanged(oldValue != allowProtectedApps) } }
+    /// Start the brain with its control channel, so `freefall mcp` can drive this app. Default off.
+    @Published var mcpControl: Bool { didSet { defaults.set(mcpControl, forKey: "mcpControl"); if oldValue != mcpControl { applyBrainSettings() } } }
     @Published var countdown: Int {
         didSet {
             let clamped = min(10, max(1, countdown))
@@ -358,6 +362,8 @@ final class AppState: ObservableObject {
         model = d.string(forKey: "model") ?? "gpt-6-luna"
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
+        allowProtectedApps = d.bool(forKey: "allowProtectedApps")
+        mcpControl = d.bool(forKey: "mcpControl")
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
         countdown = min(10, max(1, storedCountdown))
         showBuddy = d.object(forKey: "showBuddy") as? Bool ?? true
@@ -415,7 +421,10 @@ final class AppState: ObservableObject {
     /// The voice is set to stay on this Mac: the Whisper server or a speech
     /// model downloaded in Settings > Voice. Live, which streams the mic, stays off.
     var voiceKeptLocal: Bool { voiceLocal || !speechModel.isEmpty }
-    var brainArguments: [String] { BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments }
+    var brainArguments: [String] {
+        BrainLaunch.Voice(local: voiceLocal, language: voiceLanguage, model: speechModel).serveArguments
+            + (mcpControl ? ["--mcp-control"] : [])
+    }
 
     /// What the connected brain says about its speech-to-text
     /// (`session.created.voice_local`); nil before it says so or for an older brain.
@@ -643,6 +652,9 @@ final class AppState: ObservableObject {
         cfg.captureMode = captureMode
         cfg.targetApp = captureMode == .app ? sharedApp : nil  // Private mode: input and capture stay in that app
         cfg.confirmations = confirmRisky
+        cfg.allowProtectedApps = allowProtectedApps
+        // Our own brain's token only goes to this Mac; any other brain gets the shared one.
+        cfg.sessionToken = BrainLaunch.localEndpoint(url.absoluteString) != nil ? brain.token : nil
         cfg.confirmCountdown = Double(countdown)
         cfg.captureEnabled = disclosureAccepted
         cfg.pointerTolerance = pointerTolerance

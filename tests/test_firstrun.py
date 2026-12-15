@@ -290,12 +290,18 @@ def test_scripted_model_never_acts_outside_dry_run(mode):
     asyncio.run(run())
 
 
-def test_per_task_scripted_provider_refused_outside_dry_run():
+def test_control_channel_cannot_pick_the_model_or_the_safety_checker():
     async def run():
         async with _session(Config(provider="openrouter:some/model", decider="local"), "background") as (_, s):
-            with pytest.raises(DryRunOnly):
-                await s.call("run_task", text="hi", provider="fake:demo")
-            assert s.job is None
+            seen = {}
+
+            async def start(text, mode=None, **kw):
+                seen.update(kw, text=text, mode=mode)
+                return {}
+
+            s.start = start
+            await s.call("run_task", text="hi", provider="fake:demo", decider="fake")
+            assert seen == dict(text="hi", mode=None, user=False)
 
     asyncio.run(run())
 

@@ -79,19 +79,30 @@ public enum BrainLaunch {
     }
 
     /// Environment for the brain the app starts: the app's own environment,
-    /// plus the Keychain keys (child process only; never arguments, files or
-    /// the WebSocket), plus the key names (never values) so the brain can say
+    /// plus the names (never values) of the Keychain keys so the brain can say
     /// where its key came from, plus the exit-with-app switch: the brain quits
     /// when the app closes its stdin, so a crashed app never leaves a brain
-    /// with stale keys behind.
+    /// with stale keys behind. The key values are not here: another program
+    /// running as you can read a process's environment. They go in `secrets`.
     public static func childEnvironment(base: [String: String], keys: [String: String]) -> [String: String] {
         var env = base
         let given = keys.filter { !$0.value.isEmpty }
-        for (k, v) in given { env[k] = v }
         env["FREEFALL_APP_KEYS"] = given.keys.sorted().joined(separator: ",")
         env["FREEFALL_EXIT_WITH_APP"] = "1"
         env["PYTHONUNBUFFERED"] = "1"
         return env
+    }
+
+    /// The one line the brain reads from stdin (`serve --secrets-stdin`): the
+    /// session token and the Keychain keys. Never an argument, a file or the
+    /// environment the process starts with.
+    public static func secrets(token: String, keys: [String: String]) -> Data {
+        struct Secrets: Encodable {
+            var token: String
+            var env: [String: String]
+        }
+        let line = (try? JSONEncoder().encode(Secrets(token: token, env: keys.filter { !$0.value.isEmpty }))) ?? Data()
+        return line + Data("\n".utf8)
     }
 
     /// In-memory fingerprint of the keys a brain was started with, so a
@@ -148,7 +159,9 @@ public enum BrainLaunch {
               let scheme = components.scheme?.lowercased(), ["ws", "wss"].contains(scheme),
               let host = components.host, !host.isEmpty,
               components.fragment == nil,
-              components.port.map({ (1...65535).contains($0) }) ?? true
+              components.port.map({ (1...65535).contains($0) }) ?? true,
+              // Frames, voice and commands never cross a network in the clear.
+              scheme == "wss" || localEndpoint(trimmed) != nil
         else { return nil }
         return components.url
     }
@@ -255,25 +268,26 @@ public enum BrainLaunch {
     /// the repo. `exists` is injected for tests.
     public static func command(install: Install?, bundlePath: String, uvCandidates: [String],
                                host: String, port: Int, providerSpec: String, extraArguments: [String] = [],
-                               exists: (String) -> Bool) throws -> Command {
-        let serve = ["-m", "freefall.cli", "serve", "--host", host, "--port", String(port), "--provider", providerSpec]
-            + extraArguments
+                               exists: (String) -> Bool, trusted: (String) -> Bool = { _ in true }) throws -> Command {
+        let serve = ["-m", "freefall.cli", "serve", "--host", host, "--port", String(port), "--provider", providerSpec,
+                     "--secrets-stdin"] + extraArguments
         return try pythonCommand(serve, install: install, bundlePath: bundlePath, uvCandidates: uvCandidates,
-                                 exists: exists)
+                                 exists: exists, trusted: trusted)
     }
 
     /// Any `freefall-client` subcommand (Settings > Voice runs `speech-model`), with the
     /// same Python as the brain: the one bundled in the app first.
     public static func tool(install: Install?, bundlePath: String, uvCandidates: [String], arguments: [String],
-                            exists: (String) -> Bool) throws -> Command {
+                            exists: (String) -> Bool, trusted: (String) -> Bool = { _ in true }) throws -> Command {
         try pythonCommand(["-m", "freefall.cli"] + arguments, install: install, bundlePath: bundlePath,
-                          uvCandidates: uvCandidates, exists: exists)
+                          uvCandidates: uvCandidates, exists: exists, trusted: trusted)
     }
 
     /// The same interpreter search for any `python ARGS` (the updater runs
     /// `-m freefall.cli update ...` with it).
     public static func pythonCommand(_ pythonArguments: [String], install: Install?, bundlePath: String,
-                                     uvCandidates: [String], exists: (String) -> Bool) throws -> Command {
+                                     uvCandidates: [String], exists: (String) -> Bool,
+                                     trusted: (String) -> Bool = { _ in true }) throws -> Command {
         let cli = pythonArguments
         let bundled = bundledPython(bundlePath: bundlePath)
         if exists(bundled) {
@@ -282,10 +296,10 @@ public enum BrainLaunch {
         let nearRoot = rootNextTo(bundlePath: bundlePath)
         let roots = [install?.root, nearRoot].compactMap { $0 }.filter { exists($0 + "/pyproject.toml") }
         let pythons = [install?.python] + roots.map { $0 + "/.venv/bin/python" }
-        if let py = pythons.compactMap({ $0 }).first(where: exists) {
+        if let py = pythons.compactMap({ $0 }).first(where: { exists($0) && trusted($0) }) {
             return Command(executable: py, arguments: cli)
         }
-        if let root = roots.first, let uv = uvCandidates.first(where: exists) {
+        if let root = roots.first, let uv = uvCandidates.first(where: { exists($0) && trusted($0) }) {
             return Command(executable: uv, arguments: ["run", "--quiet", "--project", root, "python"] + cli)
         }
         throw LaunchError.notInstalled

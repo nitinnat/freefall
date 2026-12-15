@@ -223,10 +223,12 @@ class Bench:
         from websockets.asyncio.server import serve
 
         from .server import Hub
+        from .server.auth import Handshake, load_token
 
         self.hub = Hub(self.cfg)
         self.server = await serve(self.hub.websocket, "127.0.0.1", 0, max_size=8 << 20, origins=[None])
         self.port = self.server.sockets[0].getsockname()[1]
+        self.hub.handshake = Handshake(load_token(), self.port)  # the token freefall-client reads
 
     async def fixture_up(self) -> None:
         subprocess.run(["pkill", "-x", "FixtureApp"], check=False)

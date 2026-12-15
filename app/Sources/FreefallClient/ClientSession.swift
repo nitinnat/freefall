@@ -21,6 +21,12 @@ public struct SessionConfig {
     /// the reported frontmost app stay limited to that app.
     public var isPrivate: Bool { captureMode.guardsFrames(targetApp: targetApp) }
     public var captureEnabled = true
+    /// The session token to prove to the brain. nil: the shared one
+    /// (`BrainAuth.sharedToken`), for a brain this process did not start.
+    public var sessionToken: String?
+    /// Let Freefall open and type into terminals, script editors and code
+    /// editors (ProtectedApps). Off unless the user turns it on.
+    public var allowProtectedApps = false
     /// Without an overlay (freefall-client), confirmations are answered by this policy.
     public var autoConfirm: Bool? = nil
     public var staleMs: Double = 1500
@@ -171,6 +177,7 @@ public final class ClientSession {
         speakLive = config.speakLive
         self.overlay = overlay
         executor = Executor(mode: config.mode, targetApp: config.targetApp, clock: clock)
+        executor.allowProtectedApps = config.allowProtectedApps
         executor.restrictClicksToTarget = config.captureMode.restrictsClicks(targetApp: config.targetApp)
         simulation.targetApp = config.targetApp  // element commands check the target even in dry-run
         connection = BrainConnection(url: config.brainURL)
@@ -276,16 +283,38 @@ public final class ClientSession {
         connection.close()
     }
 
+    /// Set while the brain has not proved the session token: nothing it sends
+    /// is acted on and no frame goes to it.
+    private(set) var awaitingProof: (token: String, nonce: String)?
+
     func opened() {
+        guard let token = config.sessionToken ?? BrainAuth.sharedToken() else {
+            refuseBrain("No session token for this brain. Start it with `freefall serve` on this Mac, or set "
+                + "\(BrainAuth.tokenEnv) to its token.")
+            return
+        }
+        let auth = SessionAuth(token: token, port: BrainAuth.port(of: config.brainURL))
+        awaitingProof = (token, auth.nonce)
         let displays = Displays.all().map(Displays.info)
         let create = SessionCreate(displays: displays, mode: config.mode, inputBackend: executor.inputBackend, targetApp: config.targetApp,
-                                   capture: config.captureMode, confirmations: config.confirmations, capabilities: capabilities)
+                                   capture: config.captureMode, confirmations: config.confirmations, capabilities: capabilities,
+                                   auth: auth)
         var data = (try? JSONValue.from(create)) ?? [:]
         if case .object(var o) = data {
             o["drive_consent"] = .bool(config.driveConsent)
             data = .object(o)
         }
         connection.send(Envelope(type: EventType.sessionCreate, ts: clock.now(), data: data))
+    }
+
+    func refuseBrain(_ why: String) {
+        connection.onClose = nil
+        connection.close()
+        events.disconnected(why)
+    }
+
+    /// `session.created` carried the brain's proof: start streaming.
+    func proven() {
         events.log("connected to brain, mode \(config.mode.rawValue)")
         if config.captureEnabled {
             startCapture()
@@ -441,7 +470,7 @@ public final class ClientSession {
         // A session with a target app answers about that target only (in
         // Private mode, the process the capture is bound to); the query's own
         // `app` is ignored.
-        let target = config.targetApp ?? q.app
+        let target = config.targetApp ?? AXSearch.visibleApp(q.app, lastPID: executor.lastPID)
         let bound = config.isPrivate ? capturer?.bound : nil
         let mapping = latest
         let t0 = Date()
@@ -614,6 +643,18 @@ public final class ClientSession {
     // MARK: - Incoming
 
     func handle(_ env: Envelope) {
+        if let (token, nonce) = awaitingProof {
+            guard env.type == EventType.sessionCreated else { return }
+            guard let c = try? env.payload(SessionCreated.self),
+                  BrainAuth.matches(c.auth, token: token, role: "brain", port: BrainAuth.port(of: config.brainURL), nonce: nonce)
+            else {
+                refuseBrain("The program at \(config.brainURL.absoluteString) did not prove it is your Freefall brain. "
+                    + "Nothing was sent to it.")
+                return
+            }
+            awaitingProof = nil
+            proven()
+        }
         switch env.type {
         case EventType.sessionCreated:
             if let c = try? env.payload(SessionCreated.self) {

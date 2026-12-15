@@ -7,7 +7,7 @@
 #   scripts/install.sh --open     open Freefall.app when done
 #
 # Needs macOS 14+, the Command Line Tools (Swift 6) and Python 3.11+ (or uv,
-# which fetches Python for you). Installs pinned dependencies only, into
+# which fetches Python for you). Installs hash-locked dependencies only, into
 # .venv inside this folder. Writes one small file that tells the app where
 # its brain lives: ~/Library/Application Support/Freefall/brain.json.
 # Nothing is installed system-wide and no key is asked for here.
@@ -61,20 +61,22 @@ if [ ! -x "$VENV/bin/python" ] || ! "$VENV/bin/python" -c 'import sys; sys.exit(
   fi
 fi
 echo "    $("$VENV/bin/python" --version) at $VENV"
-# On-device speech (the local-stt extra, pinned in pyproject.toml) is installed
-# here when this Python has its wheels (3.12 or 3.13). Nothing installs Python
-# packages later: Settings > Voice only downloads the model files.
-TARGET="$ROOT"
-if "$VENV/bin/python" -c 'import sys; sys.exit(0 if (3, 12) <= sys.version_info[:2] < (3, 14) else 1)' 2>/dev/null; then
-  TARGET="$ROOT[local-stt]"
-fi
+# Every dependency comes from scripts/brain-lock.txt (the DMG's lock): exact
+# versions, wheels only, each checked against its SHA-256 before it is
+# installed. Freefall itself is then installed from this folder with no
+# dependency resolution and no network. On-device speech is in the lock for
+# Python 3.12 and 3.13. Nothing installs Python packages later: Settings >
+# Voice only downloads the model files.
+LOCK="$ROOT/scripts/brain-lock.txt"
 if [ -n "$UV" ]; then
-  "$UV" pip install --quiet --python "$VENV/bin/python" -e "$TARGET"
+  "$UV" pip install --quiet --python "$VENV/bin/python" --require-hashes --only-binary :all: -r "$LOCK"
+  "$UV" pip install --quiet --python "$VENV/bin/python" --offline --no-deps --no-build-isolation -e "$ROOT"
 else
-  "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check -e "$TARGET"
+  "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check --require-hashes --only-binary :all: -r "$LOCK"
+  "$VENV/bin/python" -m pip install --quiet --disable-pip-version-check --no-index --no-deps --no-build-isolation -e "$ROOT"
 fi
 "$VENV/bin/python" -m freefall.cli --version >/dev/null || fail "the brain did not import; see the pip output above"
-echo "    brain installed (pinned dependencies)"
+echo "    brain installed (hash-locked dependencies)"
 
 # Tell the app where its brain is. Paths only, never keys.
 SUPPORT="$HOME/Library/Application Support/Freefall"

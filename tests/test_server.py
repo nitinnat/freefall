@@ -164,11 +164,18 @@ def test_confirmations_off_never_asks():
 def test_consent_confirmation_and_revocation():
     async def run():
         async with client() as (ws, s):
-            with pytest.raises(ValueError):
-                await s.call("set_mode", mode="drive")
+            # The control channel never goes above the mode the user picked,
+            # with or without Drive consent.
             await send(ws, "client.state", drive_consent=True)
             await send(ws, "bad")
             await until(ws, "error")
+            for mode in ("background", "drive"):
+                with pytest.raises(ValueError, match="only the user"):
+                    await s.call("set_mode", mode=mode)
+                with pytest.raises(ValueError, match="only the user"):
+                    await s.call("run_task", text="hi", mode=mode)
+        async with client("drive", drive_consent=True) as (ws, s):
+            await s.call("set_mode", mode="background")
             await s.call("set_mode", mode="drive")
             work = asyncio.create_task(s.call("act", lines=[DELETE]))
             q = await until(ws, "confirm.request")

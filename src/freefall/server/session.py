@@ -38,6 +38,7 @@ from .dispatch import DryRunOnly, SessionBrain, WireGate, WireSink, scripted
 HEADER = struct.Struct(">BdI")
 ACTION_TIMES_KEPT = 200
 MODES = {"dry-run", "background", "drive", "guide"}
+MODE_RANK = {"dry-run": 0, "guide": 0, "background": 1, "drive": 2}
 GUIDE_HISTORY = 6  # earlier question/answer pairs a Guide follow-up sees
 TASK_HISTORY = 6  # earlier requests and how they ended, for follow-ups ("that game", "under that")
 HISTORY_TTL_S = 30 * 60  # an earlier task is context for half an hour
@@ -162,6 +163,10 @@ class Session:
         self.ring = FrameRing(cfg.ring_size)
         self.tasks = TaskStore()
         self.mode = "dry-run"
+        # The most the control channel (MCP) may ask for: the mode the user
+        # picked in the app. An agent can step down from it, never up.
+        self.ceiling = "dry-run"
+        self.auth = None  # the brain's handshake proof, sent in session.created
         self.modes = {"dry-run"}
         self.consent = False
         self.serial = 0
@@ -291,6 +296,13 @@ class Session:
         if mode == "drive" and not self.consent:
             raise ValueError("drive requires explicit app consent")
 
+    def validate_control_mode(self, mode):
+        """A mode asked for over the control channel: never more than the
+        user's own choice (Dry-run and Guide < Background < Drive)."""
+        self.validate_mode(mode)
+        if not self.local and MODE_RANK[mode] > MODE_RANK[self.ceiling]:
+            raise ValueError(f"the app is in {self.ceiling} mode: only the user can switch to {mode}")
+
     def scripted_ok(self, mode):
         """May a scripted model (fake:) send input in `mode`? Dry-run and
         Guide always (Guide never sends input). Otherwise only background
@@ -310,6 +322,7 @@ class Session:
         self.consent = data.get("drive_consent") is True
         self.mode = data.get("mode", "dry-run")
         self.validate_mode(self.mode)
+        self.ceiling = self.mode
         if data.get("displays"):
             self.display = data["displays"][0]["id"]
         self.displays = {d["id"]: d for d in displays if isinstance(d, dict) and type(d.get("id")) is int}
@@ -339,6 +352,7 @@ class Session:
             # Speech-to-text runs on this Mac (whisper-local): the app says
             # "your voice stays on this Mac" only when its brain reports this.
             voice_local=voice_stays_local(self.cfg),
+            **({"auth": self.auth} if self.auth else {}),
         )
         await self.emit("computer.label.updated", label=self.status)
 
@@ -1065,8 +1079,11 @@ class Session:
             await self.stop(False)
 
     async def call(self, op, **args):
-        if self.local and op == "run_task":
-            self.validate_mode(args.get("mode") or self.mode)
+        if op == "run_task":
+            # An MCP client picks neither the model that gets the screen nor
+            # the safety checker: both stay what the user configured.
+            args = {k: v for k, v in args.items() if k in ("text", "mode")}
+            self.validate_control_mode(args.get("mode") or self.mode)
         if self.local and op in ("observe", "run_task", "act", "decide") and not self.capture:
             from ..capture.backends import make_backend
             from ..capture.capturer import Capturer
@@ -1103,7 +1120,7 @@ class Session:
                 return self.describe(self.tasks.get(args["id"]))
             case "set_mode":
                 self.idle()
-                self.validate_mode(args["mode"])
+                self.validate_control_mode(args["mode"])
                 self.mode = args["mode"]
                 return dict(mode=self.mode)
             case "stop":

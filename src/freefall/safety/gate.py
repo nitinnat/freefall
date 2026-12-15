@@ -1,12 +1,16 @@
 """Safety gate: allow / confirm / deny every command before it runs.
 
 Order of checks:
-1. Hard deny rules (dangerous shell text, typing into a terminal like `sudo`).
+1. Hard deny rules: typed text that matches a short list of destructive shell
+   commands. A keyword list, not a shell parser: it does not stop a command
+   it does not know. What keeps input out of terminals is the client
+   (ProtectedApps in the macOS app); here `open` of such an app always asks.
 2. Always-confirm rules (key combos that delete files, send shortcuts,
    typed text with a line break: it presses Return mid-text, which can send
-   a message).
-3. Decider `risk` score for mutating commands, with a timeout; the offline
-   heuristic answers if the decider is slow or fails. The question asks only
+   a message; opening a terminal, script editor or code editor).
+3. Decider `risk` score for mutating commands, with a timeout. A decider that
+   is slow or fails does not let the action through on keywords alone: the
+   action asks. The question asks only
    about irreversible, high-risk actions: sending a message or email,
    deleting, purchases and payments, entering credentials. Everything else
    (holds, drags, pastes, quitting an app, ordinary clicks and typing) runs
@@ -109,6 +113,17 @@ WINDOWS_SEND_COMBOS = [{"control", "return"}, {"option", "s"}]
 # element (the table element of the last `focus #N` / `type #N`, and the
 # client's `ax_focus` report).
 FOCUS_KEYS = {"return", "space"}
+# Apps where typed text runs as code. The same list, by bundle id, is enforced
+# in the macOS app (FreefallCore/ProtectedApps.swift), which refuses input to
+# them; this rule is the brain's half, for clients without that check.
+SHELL_APPS = re.compile(
+    r"^(terminal|iterm2?|warp|kitty|alacritty|wezterm|ghostty|hyper|tabby|rio|script editor|automator|shortcuts|"
+    r"visual studio code|code|cursor|windsurf|zed|xcode|sublime text|nova|"
+    r"(intellij|pycharm|webstorm|goland|clion|rubymine|phpstorm|rider|datagrip|android studio|fleet)\b.*|"
+    r"cmd|command prompt|powershell|windows terminal|windows powershell|konsole|gnome terminal|xterm)(\.app|\.exe)?$",
+    re.I,
+)
+DECIDER_FAILED = "local (decider failed: "
 SAFE_KEYS = {"up", "down", "left", "right", "tab", "escape", "pageup", "pagedown", "home", "end"}
 
 
@@ -282,6 +297,8 @@ class SafetyGate:
         return None
 
     def rule_check(self, cmd: Command, held: Iterable[str] = ()) -> Verdict | None:
+        if cmd.verb == "open" and SHELL_APPS.match(cmd.args["text"].strip()):
+            return Verdict("confirm", "opens an app that runs what is typed into it")
         if cmd.verb in TEXT_VERBS:
             text = cmd.args["text"]
             # The Windows check reads the raw text: normalize_for_deny drops
@@ -379,7 +396,7 @@ class SafetyGate:
                 )
                 backend = getattr(self.decider, "name", "decider")
             except Exception as exc:
-                backend = f"local (decider failed: {type(exc).__name__})"
+                backend = f"{DECIDER_FAILED}{type(exc).__name__})"
         if answers is None:
             # The keyword heuristic cannot see the screen. With an element it
             # knows what is pressed or typed into (button "Send"), so the
@@ -424,6 +441,8 @@ class SafetyGate:
                 # Tab moves focus mid-text; the space or line break after it
                 # presses whatever took focus.
                 floor = "the focused element is unknown"
+            if not floor and backend.startswith(DECIDER_FAILED):
+                floor = "the safety check did not answer"
             if score is not None and score >= self.threshold:
                 v = Verdict("confirm", f"risk {score:.2f} >= {self.threshold}", score, ms, backend)
             elif floor:

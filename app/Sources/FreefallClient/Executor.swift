@@ -129,6 +129,17 @@ public final class Executor {
         return (Double(p.x), Double(p.y))
     }
 
+    /// Open and send input to ProtectedApps (the user's setting).
+    public var allowProtectedApps = false
+    public var bundleID: (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+
+    /// The target app's pid by name. Replaceable in tests.
+    public var targetAppPID: (String) -> pid_t? = { Apps.find($0)?.processIdentifier }
+
+    func protected(_ pid: pid_t?) -> Bool {
+        !allowProtectedApps && ProtectedApps.contains(bundleID: pid.flatMap(bundleID))
+    }
+
     /// The frontmost app's pid: where drive-mode key events land.
     public var frontmostPID: () -> pid_t? = { Apps.frontmost?.processIdentifier }
     /// How long drive mode waits for the target to come forward after a click.
@@ -221,6 +232,15 @@ public final class Executor {
                     return out
                 }
             }
+            let keys = planned.contains { $0.kind == .keyDown || $0.kind == .unicode }
+            let presses = planned.contains { $0.kind == .mouseDown || $0.kind == .scroll }
+            if keys, let name = targetApp, frontmostPID() != targetAppPID(name) {
+                // Keys go to whatever is in front: never outside the shared app.
+                return ExecOutcome(ok: false, error: "off_target_app", via: "none", planned: planned, cursor: cursor)
+            }
+            if (keys && protected(frontmostPID())) || (presses && protected(cursor.flatMap { Apps.pidAt($0, excluding: [ownPID]) })) {
+                return ExecOutcome(ok: false, error: ProtectedApps.refusal, via: "none", planned: planned, cursor: cursor)
+            }
             let t = clock.now()
             do {
                 try postAll(planned, to: .system)
@@ -272,6 +292,7 @@ public final class Executor {
         }
 
         guard let pid = targetPID(at: cursor) else { return fail("no_target_app") }
+        if protected(pid) { return fail(ProtectedApps.refusal) }
         if !held.isEmpty && lastPID != pid {
             releaseAll()
             return fail("target_changed")
@@ -522,6 +543,9 @@ public final class Executor {
         case .app(let path):
             kind = "app"
             if !isTargetApp(path) { return fail("off_target_app") }
+            if !allowProtectedApps, ProtectedApps.contains(bundleID: Bundle(path: path)?.bundleIdentifier) {
+                return fail(ProtectedApps.refusal)
+            }
         case .folder:
             kind = "folder"
             if targetApp != nil { return fail("off_target_app") }
@@ -591,6 +615,7 @@ public final class Executor {
         if mode == .guide && !cmd.isGuideSafe { return fail(Self.guideRefusal) }
         guard let name = targetApp, let pid = Apps.find(name)?.processIdentifier else { return fail("no_target_app") }
         guard expected.pid == pid, node.pid == pid else { return fail("off_target_element") }
+        if protected(pid), !cmd.isShow { return fail(ProtectedApps.refusal) }
         let now = ElementReader.snapshot(node)
         if let why = ElementCheck.changed(expected, now) { return fail("stale_target", why) }
         guard let now else { return fail("stale_target", "element gone") }

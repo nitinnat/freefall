@@ -143,6 +143,14 @@
         "input_backend": {"type": "string", "maxLength": 64},
         "target_app": {"type": ["string", "null"], "maxLength": 256},
         "capabilities": {"type": "array", "items": {"type": "string"}},
+        "auth": {
+          "type": "object", "required": ["nonce", "proof"], "additionalProperties": false,
+          "description": "proof of the session token; required by a brain started with `freefall serve` (protocol/README.md, Handshake)",
+          "properties": {
+            "nonce": {"type": "string", "pattern": "^[0-9a-f]{32,128}$"},
+            "proof": {"type": "string", "description": "hex HMAC-SHA256(token, \"freefall-client-v1:<port>:<nonce>\")"}
+          }
+        },
         "drive_consent": {"type": "boolean"},
         "capture": {"enum": ["screen", "app"]},
         "confirmations": {"type": "boolean"},
@@ -333,7 +341,8 @@
         "brain": {"type": "string"},
         "provider": {"type": ["string", "null"]},
         "decider": {"type": ["string", "null"]},
-        "voice_local": {"type": "boolean", "description": "speech-to-text runs on this Mac (whisper-local); Live is refused"}
+        "voice_local": {"type": "boolean", "description": "speech-to-text runs on this Mac (whisper-local); Live is refused"},
+        "auth": {"type": "string", "description": "hex HMAC-SHA256(token, \"freefall-brain-v1:<port>:<nonce>\"); the client sends nothing more until it matches"}
       },
       "examples": [{"session": "s_1", "brain": "freefall/0.2", "provider": "fake:demo", "decider": "local", "voice_local": false}]
     },

@@ -96,3 +96,9 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         reason = WINDOWS_KNOWN_FAILURES.get(item.nodeid.split("[", 1)[0].replace("\\", "/"))
         if reason:
             item.add_marker(pytest.mark.skip(reason=f"Windows: {reason} ({ISSUE})"))
+
+
+@pytest.fixture(autouse=True)
+def session_token(monkeypatch):
+    # `serve` under test never creates ~/.freefall/session-token in the real home.
+    monkeypatch.setenv("FREEFALL_SESSION_TOKEN", "test-session-token-" + "0" * 32)
